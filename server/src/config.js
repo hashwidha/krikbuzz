@@ -26,14 +26,20 @@ function loadEnvFile(filePath) {
 
 loadEnvFile(path.join(rootDir, '.env'));
 
+const nodeEnv = process.env.NODE_ENV || 'development';
+const isProduction = nodeEnv === 'production';
+
 export const config = {
   port: Number(process.env.PORT || 3000),
-  nodeEnv: process.env.NODE_ENV || 'development',
+  nodeEnv,
+  isProduction,
   databaseUrl: process.env.DATABASE_URL || '',
-  jwtSecret: process.env.JWT_SECRET || 'dev-only-jwt-secret-change-me-in-production',
+  jwtSecret:
+    process.env.JWT_SECRET ||
+    (isProduction ? '' : 'dev-only-jwt-secret-change-me-in-production'),
   jwtExpiresIn: '24h',
   adminEmail: (process.env.ADMIN_EMAIL || 'admin@krikbuzz.live').toLowerCase(),
-  adminPassword: process.env.ADMIN_PASSWORD || 'admin12345',
+  adminPassword: process.env.ADMIN_PASSWORD || (isProduction ? '' : 'admin12345'),
   adminName: process.env.ADMIN_NAME || 'Match Admin',
   llmProvider: (process.env.LLM_PROVIDER || 'gemini').toLowerCase(),
   llmModel: process.env.LLM_MODEL || '',
@@ -41,3 +47,24 @@ export const config = {
   redisUrl: process.env.REDIS_URL || '',
   rootDir,
 };
+
+/**
+ * Validates required environment variables in production so the server
+ * never boots with insecure defaults or missing database configuration.
+ */
+export function validateProductionEnv(envConfig = config) {
+  if (!envConfig.isProduction) return;
+  const errors = [];
+  if (!envConfig.databaseUrl) {
+    errors.push('DATABASE_URL is required in production.');
+  }
+  if (!envConfig.jwtSecret || envConfig.jwtSecret.length < 16) {
+    errors.push('JWT_SECRET must be set (at least 16 characters) in production.');
+  }
+  if (!envConfig.adminPassword || envConfig.adminPassword.length < 8) {
+    errors.push('ADMIN_PASSWORD must be set (at least 8 characters) in production.');
+  }
+  if (errors.length > 0) {
+    throw new Error(`Invalid production environment:\n- ${errors.join('\n- ')}`);
+  }
+}

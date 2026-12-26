@@ -210,7 +210,12 @@ export async function stepDelivery(matchId = 'demo', { outcome = null, rng = Mat
     if (ballNums.wicketType) bStat.out = true;
 
     const bwStat = ensureBowlerStat(bowlerStats, bowlerId, bowler?.name || 'Bowler');
-    bwStat.runs += totalBallRuns;
+    // Byes and leg-byes are team extras and are NOT charged to the bowler's runs conceded.
+    const bowlerConceded =
+      ballNums.extraType === 'bye' || ballNums.extraType === 'leg_bye'
+        ? ballNums.runsBat
+        : totalBallRuns;
+    bwStat.runs += bowlerConceded;
     if (ballNums.isLegal) {
       bwStat.legalBalls += 1;
       bowlerBalls[String(bowlerId)] = Number(bowlerBalls[String(bowlerId)] || 0) + 1;
@@ -218,6 +223,18 @@ export async function stepDelivery(matchId = 'demo', { outcome = null, rng = Mat
     // Run-outs are NOT credited to the bowler (Section 7)
     if (isBowlerCreditedWicket(ballNums.wicketType)) {
       bwStat.wickets += 1;
+    }
+
+    const fallOfWickets = Array.isArray(state.fallOfWickets) ? [...state.fallOfWickets] : [];
+    if (ballNums.wicketType) {
+      fallOfWickets.push({
+        wicketNo: newWickets,
+        score: newRuns,
+        overs: score.overs,
+        batter: striker?.name || 'Batter',
+        wicketType: ballNums.wicketType,
+        bowler: bowler?.name || 'Bowler',
+      });
     }
 
     // Track highest over that has had at least one delivery bowled (locks predictions immediately)
@@ -228,8 +245,11 @@ export async function stepDelivery(matchId = 'demo', { outcome = null, rng = Mat
     let currentBowlerId = bowlerId;
     let startedOver = Math.max(Number(state.startedOver || 0), overNo);
 
-    // Rotate strike on odd runs off the bat
-    if (ballNums.runsBat % 2 === 1) {
+    // Rotate strike on odd runs off the bat, or odd bye/leg-bye runs
+    const runningRuns =
+      ballNums.runsBat +
+      (ballNums.extraType === 'bye' || ballNums.extraType === 'leg_bye' ? ballNums.extraRuns : 0);
+    if (runningRuns % 2 === 1) {
       [nextStrikerId, nextNonStrikerId] = [nextNonStrikerId, nextStrikerId];
     }
 
@@ -286,6 +306,7 @@ export async function stepDelivery(matchId = 'demo', { outcome = null, rng = Mat
       bowlerBalls,
       batterStats,
       bowlerStats,
+      fallOfWickets,
     };
 
     let finishedInningsInfo = null;

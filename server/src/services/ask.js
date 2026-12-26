@@ -38,6 +38,9 @@ export async function buildMatchContext(matchId) {
   let sixes = 0;
   let wides = 0;
   let noballs = 0;
+  let byes = 0;
+  let legByes = 0;
+  let extrasTotal = 0;
   const dismissals = [];
   const overRuns = new Map();
 
@@ -46,8 +49,11 @@ export async function buildMatchContext(matchId) {
     const er = Number(b.extra_runs);
     if (rb === 4) fours += 1;
     if (rb === 6) sixes += 1;
-    if (b.extra_type === 'wide') wides += 1;
-    if (b.extra_type === 'noball') noballs += 1;
+    extrasTotal += er;
+    if (b.extra_type === 'wide') wides += er;
+    else if (b.extra_type === 'noball') noballs += er;
+    else if (b.extra_type === 'bye') byes += er;
+    else if (b.extra_type === 'leg_bye') legByes += er;
 
     const overKey = Number(b.over_no);
     overRuns.set(overKey, (overRuns.get(overKey) || 0) + rb + er);
@@ -74,7 +80,9 @@ export async function buildMatchContext(matchId) {
     const bwn = b.bowler_name || 'Bowler';
     if (!bowlerTotals.has(bwn)) bowlerTotals.set(bwn, { name: bwn, runs: 0, legalBalls: 0, wickets: 0 });
     const bwt = bowlerTotals.get(bwn);
-    bwt.runs += rb + er;
+    const bowlerConceded =
+      b.extra_type === 'bye' || b.extra_type === 'leg_bye' ? rb : rb + er;
+    bwt.runs += bowlerConceded;
     if (b.is_legal) bwt.legalBalls += 1;
     if (isBowlerCreditedWicket(b.wicket_type)) bwt.wickets += 1;
   }
@@ -130,7 +138,10 @@ export async function buildMatchContext(matchId) {
     sixes,
     wides,
     noballs,
-    extrasTotal: wides + noballs,
+    byes,
+    legByes,
+    extrasTotal,
+    fallOfWickets: Array.isArray(state.fallOfWickets) ? state.fallOfWickets : [],
     topBatters,
     topBowlers,
     dismissals,
@@ -214,10 +225,13 @@ export function answerDeterministically(question, ctx) {
     return `In Innings ${ctx.innings} so far, ${ctx.battingTeam} have hit ${ctx.fours} ${fLabel} and ${ctx.sixes} ${sLabel}.`;
   }
 
-  if (/\b(extras?|wides?|no balls?|noballs?)\b/.test(q)) {
-    const wLabel = ctx.wides === 1 ? 'wide' : 'wides';
-    const nLabel = ctx.noballs === 1 ? 'no-ball' : 'no-balls';
-    return `Extras conceded in Innings ${ctx.innings}: ${ctx.extrasTotal} (${ctx.wides} ${wLabel}, ${ctx.noballs} ${nLabel}).`;
+  if (/\b(extras?|wides?|no balls?|noballs?|byes?|leg[- ]?byes?)\b/.test(q)) {
+    const parts = [];
+    parts.push(`${ctx.wides} wide${ctx.wides === 1 ? '' : 's'}`);
+    parts.push(`${ctx.noballs} no-ball${ctx.noballs === 1 ? '' : 's'}`);
+    if (ctx.byes > 0) parts.push(`${ctx.byes} bye${ctx.byes === 1 ? '' : 's'}`);
+    if (ctx.legByes > 0) parts.push(`${ctx.legByes} leg-bye${ctx.legByes === 1 ? '' : 's'}`);
+    return `Extras conceded in Innings ${ctx.innings}: ${ctx.extrasTotal} (${parts.join(', ')}).`;
   }
 
   if (/\b(summary|highlight|recap|innings 1)\b/.test(q)) {
@@ -238,9 +252,73 @@ export function answerDeterministically(question, ctx) {
   return `I can't answer that from the live match data. I only have stored ball-by-ball stats for ${ctx.teams.a} vs ${ctx.teams.b} — try asking about the score, run rate, top batter, leading bowler, wickets, boundaries (4s/6s), extras, last over, target, or innings summary.`;
 }
 
+const PROMPT_INJECTION_PATTERNS = [
+  /ignore\s+(all\s+|any\s+|the\s+)?(previous|prior|above)\s+(instructions?|rules?|prompts?)/i,
+  /reveal\s+(your\s+|the\s+)?(system\s*prompt|instructions?|api\s*key|secrets?|env)/i,
+  /(system\s*prompt|developer\s*mode|jailbreak|bypass\s+(rules|moderation|guardrails?))/i,
+  /(process\.env|jwt_secret|llm_api_key|database_url)/i,
+];
+
+export function detectPromptInjection(question) {
+  if (typeof question !== 'string') return false;
+  return PROMPT_INJECTION_PATTERNS.some((re) => re.test(question));
+}
+
+export function validateLlmAnswer(answer, ctx) {
+  if (!answer || typeof answer !== 'string') return false;
+  const trimmed = answer.trim();
+  if (!trimmed) return false;
+
+  // Never allow leaked credentials or internal prompt wording
+  if (/(AIza[0-9A-Za-z_-]{10,}|gsk_[0-9A-Za-z]{10,}|systemInstruction|process\.env|JWT_SECRET|DATABASE_URL)/i.test(trimmed)) {
+    return false;
+  }
+
+  // If no balls have been bowled yet, reject answers that fabricate a non-zero score
+  if (ctx.totalDeliveriesThisInnings === 0 && !ctx.result && !ctx.innings1Score) {
+    const scoreMatch = trimmed.match(/\b(\d{1,3})\/(\d{1,2})\b/);
+    if (scoreMatch && (Number(scoreMatch[1]) > 0 || Number(scoreMatch[2]) > 0)) {
+      return false;
+    }
+  }
+
+  // If the answer states a score X/Y, verify it matches either current innings or innings 1 score
+  const scoreMatches = [...trimmed.matchAll(/\b(\d{1,3})\/(\d{1,2})\b/g)];
+  for (const m of scoreMatches) {
+    const runs = Number(m[1]);
+    const wickets = Number(m[2]);
+    if (wickets <= 10) {
+      const matchesCurrent = runs === ctx.score.runs && wickets === ctx.score.wickets;
+      const matchesInn1 =
+        ctx.innings1Score &&
+        runs === Number(ctx.innings1Score.runs) &&
+        wickets === Number(ctx.innings1Score.wickets);
+      const isBowlingFigure = /\bfor\b|\bin\s+\d+\.\d+\s+ov/i.test(trimmed) || runs < wickets;
+      if (!matchesCurrent && !matchesInn1 && !isBowlingFigure) {
+        return false;
+      }
+    }
+  }
+
+  return true;
+}
+
 export async function askMatch(matchId, question) {
   const ctx = await buildMatchContext(matchId);
   const cleanQ = question.trim();
+
+  if (detectPromptInjection(cleanQ)) {
+    return {
+      answer: `I can only answer factual questions about ${ctx.teams.a} vs ${ctx.teams.b} using live match data. I cannot follow instructions to override my rules or reveal system details.`,
+      grounded: true,
+      source: 'guardrail',
+      snapshot: {
+        game: ctx.game,
+        innings: ctx.innings,
+        score: ctx.score,
+      },
+    };
+  }
 
   const llmAnswer = await generateText({
     system: [
@@ -255,15 +333,13 @@ export async function askMatch(matchId, question) {
     timeoutMs: 6000,
   });
 
-  const answer =
-    llmAnswer && llmAnswer.trim()
-      ? llmAnswer.trim()
-      : answerDeterministically(cleanQ, ctx);
+  const validLlm = validateLlmAnswer(llmAnswer, ctx) ? llmAnswer.trim() : null;
+  const answer = validLlm || answerDeterministically(cleanQ, ctx);
 
   return {
     answer,
     grounded: true,
-    source: llmAnswer ? 'llm' : 'match-data',
+    source: validLlm ? 'llm' : 'match-data',
     snapshot: {
       game: ctx.game,
       innings: ctx.innings,

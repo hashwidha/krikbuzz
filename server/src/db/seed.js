@@ -23,6 +23,7 @@ export function buildInitialInningsState(battingTeam, bowlingTeam, batters, bowl
     bowlerBalls: Object.fromEntries(bowlers.map((b) => [String(b.id), 0])),
     bowlerStats: {},
     batterStats: {},
+    fallOfWickets: [],
     target: null,
     innings1Score: null,
     result: null,
@@ -31,6 +32,9 @@ export function buildInitialInningsState(battingTeam, bowlingTeam, batters, bowl
 }
 
 export async function seedDatabase(pool = getPool()) {
+  if (!config.adminPassword) {
+    throw new Error('ADMIN_PASSWORD must be set before seeding the database.');
+  }
   const passwordHash = await bcrypt.hash(config.adminPassword, BCRYPT_ROUNDS);
 
   await pool.query(

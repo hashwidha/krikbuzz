@@ -92,6 +92,7 @@ router.get('/:id', async (req, res, next) => {
         score: formatMatchScore(row),
         batters,
         bowler,
+        fallOfWickets: Array.isArray(state.fallOfWickets) ? state.fallOfWickets : [],
         openPrediction: computeOpenPrediction(row),
         target: state.target ?? null,
         innings1Score: state.innings1Score ?? null,

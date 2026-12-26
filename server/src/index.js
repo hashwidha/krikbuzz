@@ -1,5 +1,5 @@
 import http from 'node:http';
-import { config } from './config.js';
+import { config, validateProductionEnv } from './config.js';
 import { createApp } from './app.js';
 import { runMigrations } from './db/migrate.js';
 import { seedDatabase } from './db/seed.js';
@@ -10,6 +10,7 @@ import { registerCommentary } from './services/commentary.js';
 import { registerInningsSummaries } from './services/summaries.js';
 
 async function start() {
+  validateProductionEnv();
   await runMigrations();
   await seedDatabase();
 

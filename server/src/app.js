@@ -9,6 +9,7 @@ import predictionsRouter from './routes/predictions.js';
 import simulateRouter from './routes/simulate.js';
 import chatRouter from './routes/chat.js';
 import askRouter from './routes/ask.js';
+import notificationsRouter from './routes/notifications.js';
 import { registerPredictionScoring } from './services/predictions.js';
 import { createRateLimiter } from './middleware/rateLimit.js';
 import { errorHandler, notFoundHandler } from './middleware/errors.js';
@@ -44,6 +45,7 @@ export function createApp() {
   app.use('/api/matches', simulateRouter);
   app.use('/api/matches', chatRouter);
   app.use('/api/matches', askRouter);
+  app.use('/api/notifications', notificationsRouter);
 
   // Unknown API routes return structured JSON 404
   app.use('/api', notFoundHandler);

@@ -80,12 +80,24 @@ export function outcomeToBallNumbers(outcome, rng = Math.random) {
       return { isLegal: false, runsBat: 0, extraRuns: 1, extraType: 'wide', wicketType: null };
     case 'noball':
       return { isLegal: false, runsBat: 0, extraRuns: 1, extraType: 'noball', wicketType: null };
+    case 'bye':
+      return { isLegal: true, runsBat: 0, extraRuns: 1, extraType: 'bye', wicketType: null };
+    case 'leg_bye':
+      return { isLegal: true, runsBat: 0, extraRuns: 1, extraType: 'leg_bye', wicketType: null };
     case 'wicket': {
       const wicketType = WICKET_TYPES[Math.floor(rng() * WICKET_TYPES.length)] || 'caught';
       return { isLegal: true, runsBat: 0, extraRuns: 0, extraType: null, wicketType };
     }
-    default:
+    default: {
+      if (typeof outcome === 'string') {
+        const byeMatch = outcome.match(/^(bye|leg_bye)_(\d+)$/);
+        if (byeMatch) {
+          const runs = Math.max(1, Math.min(6, Number(byeMatch[2])));
+          return { isLegal: true, runsBat: 0, extraRuns: runs, extraType: byeMatch[1], wicketType: null };
+        }
+      }
       return { isLegal: true, runsBat: 0, extraRuns: 0, extraType: null, wicketType: null };
+    }
   }
 }
 

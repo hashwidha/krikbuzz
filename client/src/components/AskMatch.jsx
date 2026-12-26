@@ -52,8 +52,12 @@ export default function AskMatch({ matchId, user }) {
     recognition.onend = () => setListening(false);
     recognition.onerror = (evt) => {
       setListening(false);
-      if (evt?.error === 'not-allowed') {
+      if (evt?.error === 'not-allowed' || evt?.error === 'service-not-allowed') {
         setError('Microphone permission denied. Allow mic access to ask by voice.');
+      } else if (evt?.error === 'no-speech') {
+        setError('No speech detected. Please try speaking again.');
+      } else if (evt?.error === 'audio-capture') {
+        setError('No microphone was found on this device.');
       } else if (evt?.error !== 'aborted') {
         setError('Could not capture voice input. Please try again.');
       }

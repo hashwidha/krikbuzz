@@ -1,5 +1,7 @@
 import crypto from 'node:crypto';
+import jwt from 'jsonwebtoken';
 import { WebSocketServer, WebSocket } from 'ws';
+import { config } from '../config.js';
 import { query } from '../db/pool.js';
 import { serializeBallRow } from '../services/scoring.js';
 import { onBallCommitted } from '../sim/simulator.js';
@@ -7,6 +9,7 @@ import { getLeaderboard } from '../services/predictions.js';
 import { createRedisBus } from './redisBus.js';
 
 const PING_INTERVAL_MS = 30_000;
+const MAX_WS_BUFFERED_BYTES = 1_024 * 1_024; // 1 MB backpressure guard for slow clients
 
 /**
  * WebSocket Hub mounted at /ws?matchId=<id>&since=<seq>.
@@ -44,9 +47,19 @@ export function createWsHub(
     if (room.size === 0) rooms.delete(client.matchId);
   }
 
-  function sendJson(ws, payload) {
-    if (ws.readyState === WebSocket.OPEN) {
+  function sendJson(clientOrWs, payload) {
+    const ws = clientOrWs?.ws ? clientOrWs.ws : clientOrWs;
+    if (!ws || ws.readyState !== WebSocket.OPEN) return;
+    if (ws.bufferedAmount > MAX_WS_BUFFERED_BYTES) {
+      ws.terminate();
+      if (clientOrWs?.ws) removeClient(clientOrWs);
+      return;
+    }
+    try {
       ws.send(typeof payload === 'string' ? payload : JSON.stringify(payload));
+    } catch {
+      ws.terminate();
+      if (clientOrWs?.ws) removeClient(clientOrWs);
     }
   }
 
@@ -55,7 +68,7 @@ export function createWsHub(
       if (msg.seq <= client.lastSentSeq) return;
       client.lastSentSeq = msg.seq;
     }
-    sendJson(client.ws, msg);
+    sendJson(client, msg);
   }
 
   function broadcastLocal(matchId, msg) {
@@ -159,16 +172,41 @@ export function createWsHub(
     }
   });
 
-  wss.on('connection', async (ws, _req, url) => {
+  wss.on('connection', async (ws, req, url) => {
     const matchId = url.searchParams.get('matchId') || 'demo';
     const sinceParam = url.searchParams.get('since');
     const parsedSince = sinceParam !== null ? Number(sinceParam) : 0;
     const since = Number.isInteger(parsedSince) && parsedSince >= 0 ? parsedSince : 0;
 
+    // Optional token verification: public read-only connections remain allowed,
+    // but if a token is supplied it must be a valid JWT.
+    let wsUser = null;
+    const tokenParam = url.searchParams.get('token');
+    const authHeader = req.headers?.authorization;
+    const headerToken =
+      typeof authHeader === 'string' && authHeader.toLowerCase().startsWith('bearer ')
+        ? authHeader.slice(7).trim()
+        : null;
+    const rawToken = tokenParam || headerToken;
+    if (rawToken) {
+      try {
+        const decoded = jwt.verify(rawToken, config.jwtSecret);
+        wsUser = { id: Number(decoded.sub), email: decoded.email, role: decoded.role };
+      } catch {
+        sendJson(ws, {
+          type: 'error',
+          error: { code: 'UNAUTHORIZED', message: 'Invalid or expired WebSocket token.' },
+        });
+        ws.close(1008, 'Invalid token');
+        return;
+      }
+    }
+
     // 1. Register socket immediately WITH buffer so no concurrent live event can be lost
     const client = {
       ws,
       matchId,
+      user: wsUser,
       isAlive: true,
       replaying: true,
       lastSentSeq: since,

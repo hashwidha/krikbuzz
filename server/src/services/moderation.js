@@ -39,6 +39,7 @@ const REPEATED_CHAR_PATTERN = /(.)\1{9,}/;
 
 function normalizeText(text) {
   return text
+    .replace(/[\u200B-\u200D\uFEFF]/g, '')
     .toLowerCase()
     .replace(/[@4]/g, 'a')
     .replace(/3/g, 'e')

@@ -92,6 +92,12 @@ export default function MatchCentre() {
     if (wicketAlerts) {
       setWicketAlerts(false);
       try { localStorage.setItem(WICKET_ALERT_KEY, '0'); } catch { /* ignore */ }
+      if (user) {
+        apiRequest('/api/notifications/subscribe', {
+          method: 'DELETE',
+          body: JSON.stringify({ matchId: id }),
+        }).catch(() => {});
+      }
       return;
     }
     const perm =
@@ -101,7 +107,16 @@ export default function MatchCentre() {
     const enabled = perm === 'granted';
     setWicketAlerts(enabled);
     try { localStorage.setItem(WICKET_ALERT_KEY, enabled ? '1' : '0'); } catch { /* ignore */ }
-  }, [notificationsSupported, wicketAlerts]);
+    if (enabled && user) {
+      apiRequest('/api/notifications/subscribe', {
+        method: 'POST',
+        body: JSON.stringify({
+          matchId: id,
+          endpoint: `browser-sw://${window.location.host}/match/${id}/user/${user.id}`,
+        }),
+      }).catch(() => {});
+    }
+  }, [notificationsSupported, wicketAlerts, user, id]);
 
   const loadMatchData = useCallback(async () => {
     setLoading(true);

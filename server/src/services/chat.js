@@ -41,6 +41,28 @@ export async function postChatMessage({ matchId, user, text }) {
   }
 
   const cleanText = text.trim();
+
+  // Prevent rapid duplicate messages from the same user in the same match
+  const recentRes = await query(
+    `SELECT text, created_at
+     FROM chat_messages
+     WHERE match_id = $1 AND user_id = $2
+     ORDER BY id DESC
+     LIMIT 1`,
+    [matchId, user.id]
+  );
+  if (recentRes.rows.length > 0) {
+    const prev = recentRes.rows[0];
+    const ageMs = Date.now() - new Date(prev.created_at).getTime();
+    if (ageMs < 15_000 && prev.text.trim().toLowerCase() === cleanText.toLowerCase()) {
+      throw new AppError(
+        409,
+        'DUPLICATE_MESSAGE',
+        'Duplicate message detected. Please avoid repeating the same message.'
+      );
+    }
+  }
+
   const moderation = await moderateMessage(cleanText);
   if (!moderation.allowed) {
     throw new AppError(
