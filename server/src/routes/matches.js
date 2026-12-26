@@ -79,6 +79,31 @@ router.get('/:id', async (req, res, next) => {
       ? { ...rawBowler, name: rawBowler.name || nameMap.get(Number(rawBowler.id)) || null }
       : null;
 
+    const currentWickets = Number(state.wickets || 0);
+    let fallOfWickets = Array.isArray(state.fallOfWickets) ? state.fallOfWickets : null;
+    if (!fallOfWickets || fallOfWickets.length < currentWickets) {
+      const fowRes = await query(
+        `SELECT b.seq, b.score, b.wicket_type,
+                COALESCE(po.name, bp.name, 'Batter') AS batter_name,
+                COALESCE(bwp.name, 'Bowler') AS bowler_name
+         FROM balls b
+         LEFT JOIN players po ON po.id = b.player_out_id
+         LEFT JOIN players bp ON bp.id = b.batter_id
+         LEFT JOIN players bwp ON bwp.id = b.bowler_id
+         WHERE b.match_id = $1 AND b.game = $2 AND b.innings = $3 AND b.wicket_type IS NOT NULL
+         ORDER BY b.seq ASC`,
+        [row.id, Number(row.game), Number(row.innings)]
+      );
+      fallOfWickets = fowRes.rows.map((r, idx) => ({
+        wicketNo: idx + 1,
+        score: Number(r.score?.runs ?? 0),
+        overs: r.score?.overs ?? '0.0',
+        batter: r.batter_name,
+        wicketType: r.wicket_type,
+        bowler: r.bowler_name,
+      }));
+    }
+
     return res.json({
       match: {
         id: row.id,
@@ -92,7 +117,7 @@ router.get('/:id', async (req, res, next) => {
         score: formatMatchScore(row),
         batters,
         bowler,
-        fallOfWickets: Array.isArray(state.fallOfWickets) ? state.fallOfWickets : [],
+        fallOfWickets,
         openPrediction: computeOpenPrediction(row),
         target: state.target ?? null,
         innings1Score: state.innings1Score ?? null,

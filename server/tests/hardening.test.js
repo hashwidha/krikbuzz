@@ -215,6 +215,9 @@ describe('Production Hardening: Security, Scoring, Concurrency, Chat, AI, and Pu
   });
 
   it('Phase 8: protects and persists push notification subscriptions', async () => {
+    const statusUnauth = await request(app).get('/api/notifications/status?matchId=demo');
+    expect(statusUnauth.status).toBe(401);
+
     const unauth = await request(app)
       .post('/api/notifications/subscribe')
       .send({ matchId: 'demo', endpoint: 'https://push.example/1' });
@@ -243,5 +246,26 @@ describe('Production Hardening: Security, Scoring, Concurrency, Chat, AI, and Pu
       .get('/api/notifications/status?matchId=demo')
       .set('Authorization', `Bearer ${fan.body.token}`);
     expect(status2.body.subscribed).toBe(false);
+  });
+
+  it('Regression: reconstructs fallOfWickets from balls table if state.fallOfWickets is missing, and returns [] when 0 wickets', async () => {
+    const initial = await request(app).get('/api/matches/demo');
+    expect(initial.status).toBe(200);
+    expect(initial.body.match.fallOfWickets).toEqual([]);
+
+    await stepDelivery('demo', { outcome: '1', ignorePaused: true });
+    await stepDelivery('demo', { outcome: 'wicket', ignorePaused: true });
+
+    // Simulate legacy DB state where state.fallOfWickets was not yet stored
+    await db.query(
+      `UPDATE matches SET state = state - 'fallOfWickets' WHERE id = 'demo'`
+    );
+
+    const res = await request(app).get('/api/matches/demo');
+    expect(res.status).toBe(200);
+    expect(res.body.match.score.wickets).toBe(1);
+    expect(res.body.match.fallOfWickets).toHaveLength(1);
+    expect(res.body.match.fallOfWickets[0].wicketNo).toBe(1);
+    expect(res.body.match.fallOfWickets[0].score).toBe(1);
   });
 });
